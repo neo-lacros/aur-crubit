@@ -1,0 +1,28 @@
+pkgbase = crubit
+	pkgdesc = Google Crubit C++/Rust bidirectional FFI bindings generator (cc_bindings_from_rs and rs_bindings_from_cc)
+	pkgver = 0.0.1.20261120.3a2d32dc
+	pkgrel = 1
+	url = https://github.com/google/crubit
+	arch = x86_64
+	license = Apache-2.0 WITH LLVM-exception
+	makedepends = git
+	makedepends = rust
+	makedepends = clang
+	makedepends = llvm
+	makedepends = lld
+	depends = glibc
+	depends = gcc-libs
+	depends = clang-libs
+	depends = llvm-libs
+	depends = zlib
+	depends = rust
+	optdepends = abseil-cpp: Abseil headers used by optional Crubit C++ support headers
+	options = !lto
+	source = crubit::git+https://github.com/google/crubit.git#commit=3a2d32dcd9f05dab87dec32d051d07761e508b7d
+	source = 0001-support-shared-system-clang-llvm.patch
+	source = 0002-llvm23-compat.patch
+	sha256sums = SKIP
+	sha256sums = 6ec429050999da7f3cd1f1c0edafd7d86188e8afa288505e69042b29011ed83a
+	sha256sums = ac22a72374736493a0edd64efb0b062fc6c4914a7534617c155864bf4b001e14
+
+pkgname = crubit

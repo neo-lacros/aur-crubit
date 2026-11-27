@@ -1,0 +1,93 @@
+From: Arch Linux Crubit Packaging <crubit-arch@localhost>
+Subject: [PATCH 1/2] cargo/build: support linking shared system Clang/LLVM and configurable RTTI
+
+Arch Linux distributes Clang and LLVM C++ libraries as monolithic shared
+libraries (`libclang-cpp.so` and `libLLVM.so`) built with RTTI enabled
+(`llvm-config --has-rtti == YES`), rather than per-component static `.a`
+archives built with `-fno-rtti`.
+
+Extend `cargo/build` to support:
+- `CLANG_LIB_SHARED_PATH` / `CLANG_SHARED_LIBS` (defaulting to
+  `clang-cpp,LLVM`) alongside the existing `CLANG_LIB_STATIC_PATH` path.
+- `CRUBIT_ENABLE_RTTI=1` to omit `-fno-rtti` / `/GR-` so C++ translation
+  units match system LLVM/Clang RTTI ABI.
+- Emitting external Clang/LLVM link directives after the compiled static
+  archive while preserving library order.
+
+--- a/cargo/build/clang.rs
++++ b/cargo/build/clang.rs
+@@ -44,6 +44,22 @@ pub fn collect_clang_includes() -> Vec<PathBuf> {
+ /// Returns a list of all clang and llvm libraries to be linked, and the paths
+ /// where they can be found.
+ pub fn collect_clang_libs() -> (Vec<PathBuf>, Vec<OsString>) {
++    println!("cargo::rerun-if-env-changed=CLANG_LIB_SHARED_PATH");
++    println!("cargo::rerun-if-env-changed=CLANG_SHARED_LIBS");
++    if std::env::var_os("CLANG_LIB_SHARED_PATH").is_some() {
++        let clang_lib_dirs = paths::get_env_paths("CLANG_LIB_SHARED_PATH");
++        let shared_libs = std::env::var("CLANG_SHARED_LIBS")
++            .unwrap_or_else(|_| "clang-cpp,LLVM".to_string());
++        let mut libs: Vec<OsString> = shared_libs
++            .split(',')
++            .map(str::trim)
++            .filter(|s| !s.is_empty())
++            .map(OsString::from)
++            .collect();
++        libs.push(OsString::from(ZLIB_NAME));
++        return (clang_lib_dirs, libs);
++    }
++
+     let (clang_lib_dirs, mut libs) =
+         paths::collect_static_libs("CLANG_LIB_STATIC_PATH", include_lib);
+ 
+--- a/cargo/build/lib.rs
++++ b/cargo/build/lib.rs
+@@ -40,20 +40,20 @@ pub fn compile_cc_lib<P1: AsRef<Path>, P2: AsRef<Path>>(
+     let clang_include_dirs = clang::collect_clang_includes();
+     let (clang_lib_dirs, clang_libs) = clang::collect_clang_libs();
+ 
+-    // ===== Linking directives =====
+-
+-    // Deduplicate and sort link search paths and libraries.
+-    // `BTreeSet` deduplicates and sorts without an additional `itertools` dep.
+-    let all_lib_dirs = clang_lib_dirs.into_iter().collect::<BTreeSet<_>>();
+-    paths::print_link_searches(all_lib_dirs)?;
+-    let all_libs = clang_libs.into_iter().collect::<BTreeSet<_>>();
+-    paths::print_link_libs(all_libs)?;
+-
+     // ===== The cc lib ======
+ 
++    println!("cargo::rerun-if-env-changed=CRUBIT_ENABLE_RTTI");
++    let enable_rtti = matches!(
++        std::env::var("CRUBIT_ENABLE_RTTI").as_deref(),
++        Ok("1") | Ok("true") | Ok("TRUE") | Ok("YES") | Ok("yes")
++    );
++
+     let mut cc_lib = cc::Build::new();
+     cc_lib.out_dir(&obj_dir);
+     for f in flags::CC_FLAGS {
++        if enable_rtti && (*f == "-fno-rtti" || *f == "/GR-") {
++            continue;
++        }
+         cc_lib.flag(f);
+     }
+     cc_lib.include(path_to_src_root.as_ref());
+@@ -79,8 +79,19 @@ pub fn compile_cc_lib<P1: AsRef<Path>, P2: AsRef<Path>>(
+     cc_lib.cpp(true);
+     cc_lib.compile(&name);
+ 
++    // ===== Linking directives =====
++
+     paths::print_link_search(&obj_dir)?;
+     paths::print_link_libs(&[name])?;
+ 
++    let all_lib_dirs = clang_lib_dirs.into_iter().collect::<BTreeSet<_>>();
++    paths::print_link_searches(all_lib_dirs)?;
++    let mut seen_libs = BTreeSet::new();
++    let ordered_libs: Vec<_> = clang_libs
++        .into_iter()
++        .filter(|lib| seen_libs.insert(lib.clone()))
++        .collect();
++    paths::print_link_libs(ordered_libs)?;
++
+     Ok(())
+ }
